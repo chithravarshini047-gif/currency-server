@@ -12,14 +12,28 @@ client = InferenceHTTPClient(
 
 latest = {"message": "No detection yet", "id": 0}
 
+# Average person height in meters, and a fudge factor
+# for how much of the body the camera usually sees.
+PERSON_HEIGHT_M = 1.7
+VISIBLE_FRACTION = 0.85
+
+# Lowered from 0.5 so weaker detections are not thrown away.
+MIN_CONFIDENCE = 0.3
+
 
 def make_message(result):
-    detections = []
+    detections = []  # (class, confidence, box_height)
+    image_h = [480]
 
     def walk(obj):
         if isinstance(obj, dict):
+            img = obj.get("image")
+            if isinstance(img, dict) and "height" in img:
+                image_h[0] = img["height"]
             if "class" in obj and "confidence" in obj:
-                detections.append((str(obj["class"]), obj["confidence"]))
+                detections.append(
+                    (str(obj["class"]), obj["confidence"], obj.get("height"))
+                )
             for v in obj.values():
                 walk(v)
         elif isinstance(obj, list):
@@ -28,12 +42,12 @@ def make_message(result):
 
     walk(result)
 
-    # ignore weak detections
-    detections = [d for d in detections if d[1] >= 0.5]
+    detections = [d for d in detections if d[1] >= MIN_CONFIDENCE]
     if not detections:
         return "Nothing detected"
 
     parts = []
+
     # best note
     notes = [d for d in detections if d[0].lower() != "person"]
     if notes:
@@ -42,9 +56,19 @@ def make_message(result):
             best = best + " rupees note"
         parts.append(best)
 
-    # person
-    if any(d[0].lower() == "person" for d in detections):
-        parts.append("Person detected")
+    # nearest person, with a rough distance
+    people = [d for d in detections if d[0].lower() == "person"]
+    if people:
+        box_h = max((p[2] or 0) for p in people)
+        if box_h > 0:
+            dist = (PERSON_HEIGHT_M * VISIBLE_FRACTION * image_h[0]) / box_h
+            dist = max(0.5, round(dist * 2) / 2)  # nearest half meter
+            if dist <= 1:
+                parts.append("Person very close")
+            else:
+                parts.append(f"Person about {dist:g} meters ahead")
+        else:
+            parts.append("Person detected")
 
     return ". ".join(parts)
 
