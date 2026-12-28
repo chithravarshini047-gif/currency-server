@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Currency Assistant</title>
+  <style>
+    body { font-family: sans-serif; text-align: center; padding: 20px; }
+    button { font-size: 28px; padding: 30px 50px; margin: 20px; }
+    #msg { font-size: 26px; margin-top: 30px; }
+  </style>
+</head>
+<body>
+  <h1>Currency Assistant</h1>
+  <button id="start">Start</button>
+  <div id="msg">Press Start</div>
+
+  <script>
+    let lastId = -1;
+    let timer = null;
+
+    function speak(text) {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "en-IN";
+      speechSynthesis.speak(u);
+    }
+
+    async function poll() {
+      try {
+        const r = await fetch("/latest");
+        const d = await r.json();
+        if (d.id !== lastId) {
+          lastId = d.id;
+          document.getElementById("msg").textContent = d.message;
+          if (d.id > 0) speak(d.message);
+        }
+      } catch (e) {
+        document.getElementById("msg").textContent = "Connection error";
+      }
+    }
+
+    document.getElementById("start").onclick = () => {
+      speak("Assistant started");
+      if (!timer) timer = setInterval(poll, 1000);
+    };
+  </script>
+</body>
+</html>

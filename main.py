@@ -1,5 +1,6 @@
 import os
 from fastapi import FastAPI, File, UploadFile
+from fastapi.responses import FileResponse
 from inference_sdk import InferenceHTTPClient
 
 app = FastAPI()
@@ -9,17 +10,16 @@ client = InferenceHTTPClient(
     api_key=os.environ["ROBOFLOW_API_KEY"]
 )
 
-latest = {"message": "No detection yet"}
+latest = {"message": "No detection yet", "id": 0}
 
 
 def make_message(result):
-    # Walk through the workflow result and collect the detected class names
-    names = []
+    detections = []
 
     def walk(obj):
         if isinstance(obj, dict):
             if "class" in obj and "confidence" in obj:
-                names.append((obj["class"], obj["confidence"]))
+                detections.append((str(obj["class"]), obj["confidence"]))
             for v in obj.values():
                 walk(v)
         elif isinstance(obj, list):
@@ -28,11 +28,30 @@ def make_message(result):
 
     walk(result)
 
-    if not names:
-        return "No note detected"
+    # ignore weak detections
+    detections = [d for d in detections if d[1] >= 0.5]
+    if not detections:
+        return "Nothing detected"
 
-    best = max(names, key=lambda x: x[1])[0]
-    return best + " rupees note"
+    parts = []
+    # best note
+    notes = [d for d in detections if d[0].lower() != "person"]
+    if notes:
+        best = max(notes, key=lambda x: x[1])[0]
+        if "note" not in best.lower():
+            best = best + " rupees note"
+        parts.append(best)
+
+    # person
+    if any(d[0].lower() == "person" for d in detections):
+        parts.append("Person detected")
+
+    return ". ".join(parts)
+
+
+@app.get("/")
+def home():
+    return FileResponse("index.html")
 
 
 @app.post("/detect")
@@ -49,7 +68,7 @@ async def detect(file: UploadFile = File(...)):
         use_cache=False
     )
 
-    latest = {"message": make_message(result)}
+    latest = {"message": make_message(result), "id": latest["id"] + 1}
     return latest
 
 
