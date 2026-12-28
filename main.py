@@ -12,64 +12,76 @@ client = InferenceHTTPClient(
 
 latest = {"message": "No detection yet", "id": 0}
 
-# Average person height in meters, and a fudge factor
-# for how much of the body the camera usually sees.
 PERSON_HEIGHT_M = 1.7
 VISIBLE_FRACTION = 0.85
+NOTE_MIN_CONFIDENCE = 0.5
+PERSON_MIN_CONFIDENCE = 0.3
 
-# Lowered from 0.5 so weaker detections are not thrown away.
-MIN_CONFIDENCE = 0.3
+
+def collect(obj, found, image_h):
+    if isinstance(obj, dict):
+        img = obj.get("image")
+        if isinstance(img, dict) and img.get("height"):
+            image_h[0] = img["height"]
+        if "class" in obj and "confidence" in obj:
+            found.append(
+                (str(obj["class"]), obj["confidence"], obj.get("height"))
+            )
+        for v in obj.values():
+            collect(v, found, image_h)
+    elif isinstance(obj, list):
+        for v in obj:
+            collect(v, found, image_h)
 
 
 def make_message(result):
-    detections = []  # (class, confidence, box_height)
+    if isinstance(result, list) and result:
+        result = result[0]
+
     image_h = [480]
 
-    def walk(obj):
-        if isinstance(obj, dict):
-            img = obj.get("image")
-            if isinstance(img, dict) and "height" in img:
-                image_h[0] = img["height"]
-            if "class" in obj and "confidence" in obj:
-                detections.append(
-                    (str(obj["class"]), obj["confidence"], obj.get("height"))
-                )
-            for v in obj.values():
-                walk(v)
-        elif isinstance(obj, list):
-            for v in obj:
-                walk(v)
+    # Currency model output and person model output are read separately.
+    note_found = []
+    person_found = []
+    if isinstance(result, dict):
+        for key, value in result.items():
+            if key == "predictions":
+                collect(value, note_found, image_h)
+            else:
+                collect(value, person_found, image_h)
 
-    walk(result)
-
-    detections = [d for d in detections if d[1] >= MIN_CONFIDENCE]
-    if not detections:
-        return "Nothing detected"
+    people = [
+        d for d in person_found
+        if d[0].lower() == "person" and d[1] >= PERSON_MIN_CONFIDENCE
+    ]
+    notes = [
+        d for d in note_found
+        if d[0].lower() != "person" and d[1] >= NOTE_MIN_CONFIDENCE
+    ]
 
     parts = []
 
-    # best note
-    notes = [d for d in detections if d[0].lower() != "person"]
-    if notes:
-        best = max(notes, key=lambda x: x[1])[0]
-        if "note" not in best.lower():
-            best = best + " rupees note"
-        parts.append(best)
-
-    # nearest person, with a rough distance
-    people = [d for d in detections if d[0].lower() == "person"]
+    # If a person is seen, ignore the note result. The note model
+    # wrongly says fifty rupee note on photos with no note.
     if people:
         box_h = max((p[2] or 0) for p in people)
         if box_h > 0:
             dist = (PERSON_HEIGHT_M * VISIBLE_FRACTION * image_h[0]) / box_h
-            dist = max(0.5, round(dist * 2) / 2)  # nearest half meter
+            dist = max(0.5, round(dist * 2) / 2)
             if dist <= 1:
                 parts.append("Person very close")
             else:
                 parts.append(f"Person about {dist:g} meters ahead")
         else:
             parts.append("Person detected")
+    elif notes:
+        best = max(notes, key=lambda x: x[1])[0]
+        if "note" not in best.lower():
+            best = best + " rupees note"
+        parts.append(best)
 
+    if not parts:
+        return "Nothing detected"
     return ". ".join(parts)
 
 
