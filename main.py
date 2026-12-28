@@ -84,11 +84,27 @@ def home():
     return FileResponse("index.html")
 
 
+async def run_one(img):
+    return await run_in_threadpool(
+        client.run_workflow,
+        workspace_name="chithras-workspace-r0bhm",
+        workflow_id="indian-currency-notes-s6i0c",
+        images={"image": img},
+        use_cache=False,
+    )
+
+
+def count_hits(result):
+    r = result[0] if isinstance(result, list) and result else result
+    found = []
+    collect(r, found, [480])
+    return len(found), max((d[1] for d in found), default=0)
+
+
 @app.post("/detect")
 async def detect(file: UploadFile = File(...)):
     global latest
     data = await file.read()
-    print("UPLOAD SIZE:", len(data), flush=True)
 
     try:
         img = Image.open(io.BytesIO(data))
@@ -100,19 +116,20 @@ async def detect(file: UploadFile = File(...)):
         latest = {"message": "Bad image", "id": latest["id"] + 1}
         return latest
 
-    print("IMAGE SIZE:", img.size, flush=True)
+    best = None
+    best_score = -1
+    for angle in (0, 90, 270):
+        rotated = img.rotate(angle, expand=True) if angle else img
+        result = await run_one(rotated)
+        n, conf = count_hits(result)
+        print("ANGLE", angle, "hits", n, "conf", conf, flush=True)
+        if conf > best_score:
+            best_score = conf
+            best = result
+        if conf >= NOTE_STRONG_CONFIDENCE:
+            break
 
-    result = await run_in_threadpool(
-        client.run_workflow,
-        workspace_name="chithras-workspace-r0bhm",
-        workflow_id="indian-currency-notes-s6i0c",
-        images={"image": img},
-        use_cache=False,
-    )
-
-    print("RAW RESULT:", json.dumps(result, default=str)[:1500], flush=True)
-
-    latest = {"message": make_message(result), "id": latest["id"] + 1}
+    latest = {"message": make_message(best), "id": latest["id"] + 1}
     return latest
 
 
