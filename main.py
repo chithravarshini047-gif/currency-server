@@ -5,7 +5,7 @@ from fastapi import FastAPI, File, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.concurrency import run_in_threadpool
 from inference_sdk import InferenceHTTPClient
-from PIL import Image
+from PIL import Image, ImageOps
 
 app = FastAPI()
 
@@ -88,11 +88,13 @@ def home():
 async def detect(file: UploadFile = File(...)):
     global latest
     data = await file.read()
-    print("UPLOAD SIZE:", len(data), "type:", file.content_type, flush=True)
+    print("UPLOAD SIZE:", len(data), flush=True)
 
     try:
         img = Image.open(io.BytesIO(data))
+        img = ImageOps.exif_transpose(img)
         img = img.convert("RGB")
+        img.thumbnail((1024, 1024))
     except Exception as e:
         print("BAD IMAGE:", e, flush=True)
         latest = {"message": "Bad image", "id": latest["id"] + 1}
