@@ -1,8 +1,11 @@
-import os
+\import os
+import io
 import json
 from fastapi import FastAPI, File, UploadFile
 from fastapi.responses import FileResponse
+from fastapi.concurrency import run_in_threadpool
 from inference_sdk import InferenceHTTPClient
+from PIL import Image
 
 app = FastAPI()
 
@@ -52,7 +55,6 @@ def make_message(result):
         if d[0].lower() in PERSON_CLASSES
         and d[1] >= PERSON_MIN_CONFIDENCE
     ]
-    # Only currency classes count as notes (not book, chair etc.)
     notes = [
         d for d in everything
         if "rupee" in d[0].lower()
@@ -86,14 +88,24 @@ def home():
 async def detect(file: UploadFile = File(...)):
     global latest
     data = await file.read()
-    with open("frame.jpg", "wb") as f:
-        f.write(data)
+    print("UPLOAD SIZE:", len(data), "type:", file.content_type, flush=True)
 
-    result = client.run_workflow(
+    try:
+        img = Image.open(io.BytesIO(data))
+        img = img.convert("RGB")
+    except Exception as e:
+        print("BAD IMAGE:", e, flush=True)
+        latest = {"message": "Bad image", "id": latest["id"] + 1}
+        return latest
+
+    print("IMAGE SIZE:", img.size, flush=True)
+
+    result = await run_in_threadpool(
+        client.run_workflow,
         workspace_name="chithras-workspace-r0bhm",
         workflow_id="indian-currency-notes-s6i0c",
-        images={"image": "frame.jpg"},
-        use_cache=False
+        images={"image": img},
+        use_cache=False,
     )
 
     print("RAW RESULT:", json.dumps(result, default=str)[:1500], flush=True)
