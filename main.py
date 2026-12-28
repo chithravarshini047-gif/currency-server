@@ -16,7 +16,9 @@ latest = {"message": "No detection yet", "id": 0}
 PERSON_HEIGHT_M = 1.7
 VISIBLE_FRACTION = 0.85
 NOTE_MIN_CONFIDENCE = 0.4
+NOTE_STRONG_CONFIDENCE = 0.6
 PERSON_MIN_CONFIDENCE = 0.3
+PERSON_CLASSES = ("person", "people", "human")
 
 
 def collect(obj, found, image_h):
@@ -40,48 +42,39 @@ def make_message(result):
         result = result[0]
 
     image_h = [480]
-
-    # Collect every detection from every output, then split by class name.
     everything = []
     collect(result, everything, image_h)
 
+    print("DETECTIONS:", everything, flush=True)
+
     people = [
         d for d in everything
-        if d[0].lower() in ("person", "people", "human")
+        if d[0].lower() in PERSON_CLASSES
         and d[1] >= PERSON_MIN_CONFIDENCE
     ]
+    # Only currency classes count as notes (not book, chair etc.)
     notes = [
         d for d in everything
-        if d[0].lower() not in ("person", "people", "human")
+        if "rupee" in d[0].lower()
         and d[1] >= NOTE_MIN_CONFIDENCE
     ]
 
-    print("DETECTIONS:", everything, flush=True)
+    strong_note = any(n[1] >= NOTE_STRONG_CONFIDENCE for n in notes)
 
-    parts = []
-
-    # If a person is seen, ignore the note result. The note model
-    # wrongly says fifty rupee note on photos with no note.
-    if people:
+    if people and not strong_note:
         box_h = max((p[2] or 0) for p in people)
         if box_h > 0:
             dist = (PERSON_HEIGHT_M * VISIBLE_FRACTION * image_h[0]) / box_h
             dist = max(0.5, round(dist * 2) / 2)
             if dist <= 1:
-                parts.append("Person very close")
-            else:
-                parts.append(f"Person about {dist:g} meters ahead")
-        else:
-            parts.append("Person detected")
-    elif notes:
-        best = max(notes, key=lambda x: x[1])[0]
-        if "note" not in best.lower():
-            best = best + " rupees note"
-        parts.append(best)
+                return "Person very close"
+            return f"Person about {dist:g} meters ahead"
+        return "Person detected"
 
-    if not parts:
-        return "Nothing detected"
-    return ". ".join(parts)
+    if notes:
+        return max(notes, key=lambda x: x[1])[0]
+
+    return "Nothing detected"
 
 
 @app.get("/")
