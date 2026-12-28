@@ -1,4 +1,5 @@
 import os
+import json
 from fastapi import FastAPI, File, UploadFile
 from fastapi.responses import FileResponse
 from inference_sdk import InferenceHTTPClient
@@ -14,7 +15,7 @@ latest = {"message": "No detection yet", "id": 0}
 
 PERSON_HEIGHT_M = 1.7
 VISIBLE_FRACTION = 0.85
-NOTE_MIN_CONFIDENCE = 0.5
+NOTE_MIN_CONFIDENCE = 0.4
 PERSON_MIN_CONFIDENCE = 0.3
 
 
@@ -40,24 +41,22 @@ def make_message(result):
 
     image_h = [480]
 
-    # Currency model output and person model output are read separately.
-    note_found = []
-    person_found = []
-    if isinstance(result, dict):
-        for key, value in result.items():
-            if key == "predictions":
-                collect(value, note_found, image_h)
-            else:
-                collect(value, person_found, image_h)
+    # Collect every detection from every output, then split by class name.
+    everything = []
+    collect(result, everything, image_h)
 
     people = [
-        d for d in person_found
-        if d[0].lower() == "person" and d[1] >= PERSON_MIN_CONFIDENCE
+        d for d in everything
+        if d[0].lower() in ("person", "people", "human")
+        and d[1] >= PERSON_MIN_CONFIDENCE
     ]
     notes = [
-        d for d in note_found
-        if d[0].lower() != "person" and d[1] >= NOTE_MIN_CONFIDENCE
+        d for d in everything
+        if d[0].lower() not in ("person", "people", "human")
+        and d[1] >= NOTE_MIN_CONFIDENCE
     ]
+
+    print("DETECTIONS:", everything, flush=True)
 
     parts = []
 
@@ -103,6 +102,8 @@ async def detect(file: UploadFile = File(...)):
         images={"image": "frame.jpg"},
         use_cache=False
     )
+
+    print("RAW RESULT:", json.dumps(result, default=str)[:1500], flush=True)
 
     latest = {"message": make_message(result), "id": latest["id"] + 1}
     return latest
