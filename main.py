@@ -104,6 +104,7 @@ async def detect(file: UploadFile = File(...)):
         workspace_name="chithras-workspace-r0bhm",
         workflow_id="indian-currency-notes-s6i0c",
         images={"image": img},
+        parameters={"confidence": 0.1},
         use_cache=False,
     )
 
