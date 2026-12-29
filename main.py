@@ -18,7 +18,7 @@ latest = {"message": "No detection yet", "id": 0}
 
 PERSON_HEIGHT_M = 1.7
 VISIBLE_FRACTION = 0.85
-NOTE_MIN_CONFIDENCE = 0.25
+NOTE_MIN_CONFIDENCE = 0.1
 NOTE_STRONG_CONFIDENCE = 0.6
 PERSON_MIN_CONFIDENCE = 0.3
 PERSON_CLASSES = ("person", "people", "human")
@@ -79,6 +79,39 @@ def make_message(result):
     return "Nothing detected"
 
 
+def run_model(img):
+    result = client.run_workflow(
+        workspace_name="chithras-workspace-r0bhm",
+        workflow_id="indian-currency-notes-s6i0c",
+        images={"image": img},
+        parameters={"confidence": 0.1},
+        use_cache=False,
+    )
+    found = []
+    collect(result, found, [0])
+    score = max(
+        (c for name, c, h in found if "rupee" in name.lower()),
+        default=0,
+    )
+    print("RAW RESULT:", json.dumps(result, default=str)[:1500], flush=True)
+    return result, score
+
+
+def run_all_angles(img):
+    upright, score = run_model(img)
+    best, best_score = upright, score
+
+    for angle in (90, 270):
+        if best_score >= NOTE_STRONG_CONFIDENCE:
+            break
+        result, score = run_model(img.rotate(angle, expand=True))
+        print("ANGLE", angle, "score", score, flush=True)
+        if score > best_score:
+            best, best_score = result, score
+
+    return best if best_score >= NOTE_MIN_CONFIDENCE else upright
+
+
 @app.get("/")
 def home():
     return FileResponse("index.html")
@@ -99,16 +132,7 @@ async def detect(file: UploadFile = File(...)):
         latest = {"message": "Bad image", "id": latest["id"] + 1}
         return latest
 
-    result = await run_in_threadpool(
-        client.run_workflow,
-        workspace_name="chithras-workspace-r0bhm",
-        workflow_id="indian-currency-notes-s6i0c",
-        images={"image": img},
-        parameters={"confidence": 0.1},
-        use_cache=False,
-    )
-
-    print("RAW RESULT:", json.dumps(result, default=str)[:1500], flush=True)
+    result = await run_in_threadpool(run_all_angles, img)
 
     latest = {"message": make_message(result), "id": latest["id"] + 1}
     return latest
