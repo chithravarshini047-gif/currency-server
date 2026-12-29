@@ -18,7 +18,7 @@ latest = {"message": "No detection yet", "id": 0}
 
 PERSON_HEIGHT_M = 1.7
 VISIBLE_FRACTION = 0.85
-NOTE_MIN_CONFIDENCE = 0.4
+NOTE_MIN_CONFIDENCE = 0.25
 NOTE_STRONG_CONFIDENCE = 0.6
 PERSON_MIN_CONFIDENCE = 0.3
 PERSON_CLASSES = ("person", "people", "human")
@@ -41,9 +41,6 @@ def collect(obj, found, image_h):
 
 
 def make_message(result):
-    if isinstance(result, list) and result:
-        result = result[0]
-
     image_h = [480]
     everything = []
     collect(result, everything, image_h)
@@ -61,9 +58,12 @@ def make_message(result):
         and d[1] >= NOTE_MIN_CONFIDENCE
     ]
 
-    strong_note = any(n[1] >= NOTE_STRONG_CONFIDENCE for n in notes)
+    best = max(notes, key=lambda x: x[1]) if notes else None
 
-    if people and not strong_note:
+    if best and best[1] >= NOTE_STRONG_CONFIDENCE:
+        return best[0]
+
+    if people:
         box_h = max((p[2] or 0) for p in people)
         if box_h > 0:
             dist = (PERSON_HEIGHT_M * VISIBLE_FRACTION * image_h[0]) / box_h
@@ -73,8 +73,8 @@ def make_message(result):
             return f"Person about {dist:g} meters ahead"
         return "Person detected"
 
-    if notes:
-        return max(notes, key=lambda x: x[1])[0]
+    if best:
+        return "Note not clear, show again"
 
     return "Nothing detected"
 
@@ -82,23 +82,6 @@ def make_message(result):
 @app.get("/")
 def home():
     return FileResponse("index.html")
-
-
-async def run_one(img):
-    return await run_in_threadpool(
-        client.run_workflow,
-        workspace_name="chithras-workspace-r0bhm",
-        workflow_id="indian-currency-notes-s6i0c",
-        images={"image": img},
-        use_cache=False,
-    )
-
-
-def count_hits(result):
-    r = result[0] if isinstance(result, list) and result else result
-    found = []
-    collect(r, found, [480])
-    return len(found), max((d[1] for d in found), default=0)
 
 
 @app.post("/detect")
@@ -116,20 +99,17 @@ async def detect(file: UploadFile = File(...)):
         latest = {"message": "Bad image", "id": latest["id"] + 1}
         return latest
 
-    best = None
-    best_score = -1
-    for angle in (0, 90, 270):
-        rotated = img.rotate(angle, expand=True) if angle else img
-        result = await run_one(rotated)
-        n, conf = count_hits(result)
-        print("ANGLE", angle, "hits", n, "conf", conf, flush=True)
-        if conf > best_score:
-            best_score = conf
-            best = result
-        if conf >= NOTE_STRONG_CONFIDENCE:
-            break
+    result = await run_in_threadpool(
+        client.run_workflow,
+        workspace_name="chithras-workspace-r0bhm",
+        workflow_id="indian-currency-notes-s6i0c",
+        images={"image": img},
+        use_cache=False,
+    )
 
-    latest = {"message": make_message(best), "id": latest["id"] + 1}
+    print("RAW RESULT:", json.dumps(result, default=str)[:1500], flush=True)
+
+    latest = {"message": make_message(result), "id": latest["id"] + 1}
     return latest
 
 
